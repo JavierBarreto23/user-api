@@ -33,6 +33,28 @@ app.use(express.json());
 app.use(cors());
 app.use(passport.initialize());
 
+// Connect to the database (retrying on the next request if it fails) and make
+// every request wait for the connection - needed when running on Vercel
+let dbReady;
+function connectDb() {
+    if (!dbReady) {
+        dbReady = userService.connect().catch((err) => {
+            dbReady = undefined;
+            throw err;
+        });
+    }
+    return dbReady;
+}
+
+app.use((req, res, next) => {
+    connectDb()
+    .then(() => next())
+    .catch((err) => {
+        console.log("database connection failed: " + err);
+        res.status(500).json({ message: "Database unavailable, please try again" });
+    });
+});
+
 app.post("/api/user/register", (req, res) => {
     userService.registerUser(req.body)
     .then((msg) => {
@@ -86,13 +108,16 @@ app.delete("/api/user/favourites/:id", passport.authenticate("jwt", { session: f
     })
 });
 
-userService.connect()
-.then(() => {
-    app.listen(HTTP_PORT, () => { console.log("API listening on: " + HTTP_PORT) });
-})
-.catch((err) => {
-    console.log("unable to start the server: " + err);
-    process.exit();
-});
+// Locally: start listening once connected. On Vercel the app is exported instead.
+if (!process.env.VERCEL) {
+    connectDb()
+    .then(() => {
+        app.listen(HTTP_PORT, () => { console.log("API listening on: " + HTTP_PORT) });
+    })
+    .catch((err) => {
+        console.log("unable to start the server: " + err);
+        process.exit();
+    });
+}
 
 module.exports = app;
